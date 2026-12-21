@@ -38,6 +38,7 @@ Depois abra no navegador:
 - **Painel Web:** `http://localhost:8080/dashboard`
 - **Health Check:** `http://localhost:8080/api/v1/health`
 - **OpenAPI Spec:** `http://localhost:8080/api/v1/docs.json`
+- **Apresentação completa (offline):** abra `apresentacao.html` diretamente no navegador (também pronta para imprimir/salvar em PDF).
 
 Rodar testes automatizados:
 ```bash
