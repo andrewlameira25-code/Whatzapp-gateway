@@ -1,0 +1,36 @@
+{
+  "name": "whatzapp-gateway",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Gateway modular e multi-instância de WhatsApp (Baileys v7) pronto para plugar em qualquer projeto via REST API ou SDK JS/TS.",
+  "main": "src/server.js",
+  "exports": {
+    ".": "./sdk/index.js",
+    "./sdk": "./sdk/index.js"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "whatsapp",
+    "baileys",
+    "gateway",
+    "multi-instance",
+    "api",
+    "sdk"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "dependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@whiskeysockets/baileys": "^7.2.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}
