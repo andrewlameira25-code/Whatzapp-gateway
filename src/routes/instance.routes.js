@@ -77,6 +77,56 @@ export function createInstanceRouter(manager) {
     }
   );
 
+  // Obter e configurar webhook específico por instância (multi-projeto no mesmo gateway)
+  router.get('/api/v1/instances/:instanceName/webhook', (req, res) => {
+    const wh = manager.getInstanceWebhook(req.params.instanceName);
+    res.json({
+      instanceName: sanitizeInstanceName(req.params.instanceName),
+      webhookUrl: wh.webhookUrl,
+      hasSecret: Boolean(wh.webhookSecret),
+      ignoreGroups: wh.ignoreGroups
+    });
+  });
+
+  router.put('/api/v1/instances/:instanceName/webhook', (req, res, next) => {
+    try {
+      const { webhookUrl = '', webhookSecret = '', ignoreGroups } = req.body || {};
+      const saved = manager.setInstanceWebhook(req.params.instanceName, {
+        webhookUrl,
+        webhookSecret,
+        ignoreGroups
+      });
+      res.json({
+        ok: true,
+        instanceName: sanitizeInstanceName(req.params.instanceName),
+        webhookUrl: saved.webhookUrl,
+        hasSecret: Boolean(saved.webhookSecret),
+        ignoreGroups: saved.ignoreGroups
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Verificador de números no WhatsApp (até 50 por chamada)
+  router.post('/api/v1/contacts/:instanceName/check', async (req, res, next) => {
+    try {
+      const numbers = req.body?.numbers ?? (req.body?.number ? [req.body.number] : []);
+      if (!Array.isArray(numbers) || numbers.length === 0) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'Informe number ou numbers (array de telefones).'
+        });
+        return;
+      }
+
+      const results = await manager.checkNumbers(req.params.instanceName, numbers);
+      res.json({ ok: true, results });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // Desconectar e apagar credenciais da sessão
   router.delete(
     ['/api/v1/instances/:instanceName', '/instance/logout/:instanceName'],

@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Whatzapp-gateway — Painel de Controle</title>
+  <style>
+    :root {
+      --bg: #f6f4f1;
+      --card: #ffffff;
+      --ink: #1a1817;
+      --muted: #665f5b;
+      --border: #e5dfd8;
+      --primary: #15803d;
+      --primary-hover: #166534;
+      --danger: #dc2626;
+      --warn: #d97706;
+      --accent: #0f172a;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.45;
+    }
+    header {
+      background: var(--accent);
+      color: #fff;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    header h1 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .b-open { background: #dcfce7; color: #166534; }
+    .b-connecting { background: #fef3c7; color: #92400e; }
+    .b-close, .b-failed { background: #fee2e2; color: #991b1b; }
+    .b-sent { background: #dcfce7; color: #166534; }
+    .container { max-width: 1060px; margin: 20px auto; padding: 0 16px 48px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .grid { display: grid; gap: 14px; }
+    .grid-2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+    .grid-4 { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+    .kpi-label { font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+    .kpi-val { font-size: 24px; font-weight: 800; margin-top: 4px; }
+    nav.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    nav.tabs button {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--muted);
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    nav.tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 13px;
+      font-family: inherit;
+      background: #faf9f7;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn {
+      border: none;
+      border-radius: 9px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-dark { background: var(--accent); color: #fff; }
+    .btn-outline { background: #fff; border: 1px solid var(--border); color: var(--ink); }
+    .btn-danger { background: #fee2e2; color: var(--danger); }
+    .btn-sm { padding: 6px 10px; font-size: 12px; }
+    .hidden { display: none !important; }
+    .toast {
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 14px;
+    }
+    .toast-ok { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+    .toast-err { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+    .list-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      background: #faf9f7;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .qr-box {
+      text-align: center;
+      padding: 16px;
+      border: 1px dashed var(--primary);
+      border-radius: 12px;
+      background: #f0fdf4;
+      margin-top: 12px;
+    }
+    .qr-box img { width: 220px; height: 220px; border-radius: 10px; background: #fff; padding: 6px; }
+    .code-big { font-family: monospace; font-size: 26px; font-weight: 800; letter-spacing: 3px; color: var(--primary); }
+    .mono { font-family: monospace; font-size: 12px; }
+    .muted { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>
+      <span>⚡ Whatzapp-gateway</span>
+      <span class="badge b-open" id="hdrVersion">v1.1</span>
+    </h1>
+    <div class="row">
+      <a href="/api/v1/docs.json" target="_blank" class="btn btn-outline btn-sm">OpenAPI JSON</a>
+      <button id="btnRefresh" class="btn btn-outline btn-sm hidden" onclick="refreshAll()">Atualizar</button>
+      <button id="btnLogout" class="btn btn-danger btn-sm hidden" onclick="logout()">Sair</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- LOGIN -->
+    <section id="loginView" class="card" style="max-width:420px;margin:40px auto;">
+      <h2 style="margin-top:0;font-size:18px;">Acessar Painel do Gateway</h2>
+      <p class="muted">Informe a <span class="mono">API_KEY</span> configurada no arquivo <span class="mono">.env</span>.</p>
+      <form onsubmit="handleLogin(event)">
+        <div style="margin-bottom:12px;">
+          <label for="apiKeyInput">API Key</label>
+          <input id="apiKeyInput" type="password" required placeholder="Digite sua API_KEY" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;">Entrar no Dashboard</button>
+      </form>
+    </section>
+
+    <!-- APP -->
+    <section id="appView" class="hidden">
+      <div class="grid grid-4" style="margin-bottom:16px;">
+        <div class="card" style="margin:0;">
+          <div class="kpi-label">Instâncias Conectadas</div>
+          <div class="kpi-val" id="kpiConn">0 / 0</div>
+        </div>
+        <div class="card" style="margin:0;">
+          <div class="kpi-label">Envios (24h)</div>
+          <div class="kpi-val" style="color:var(--primary);" id="kpiSent">0</div>
+        </div>
+        <div class="card" style="margin:0;">
+          <div class="kpi-label">Falhas (24h)</div>
+          <div class="kpi-val" style="color:var(--danger);" id="kpiFail">0</div>
+        </div>
+        <div class="card" style="margin:0;">
+          <div class="kpi-label">Uptime do Gateway</div>
+          <div class="kpi-val" id="kpiUptime">—</div>
+        </div>
+      </div>
+
+      <nav class="tabs">
+        <button class="active" data-tab="instances" onclick="switchTab('instances')">Instâncias & QR</button>
+        <button data-tab="send" onclick="switchTab('send')">Enviar Texto / Mídia</button>
+        <button data-tab="tools" onclick="switchTab('tools')">Webhooks & Verificador</button>
+        <button data-tab="audit" onclick="switchTab('audit')">Auditoria & Reenvio</button>
+      </nav>
+
+      <!-- TAB 1: INSTÂNCIAS -->
+      <div id="tab-instances" class="tab-panel">
+        <div class="grid grid-2">
+          <div class="card">
+            <h3 style="margin-top:0;">Conectar Nova Instância</h3>
+            <div style="margin-bottom:10px;">
+              <label>Nome da instância (sem espaços)</label>
+              <input id="newInstName" placeholder="ex: loja_principal ou dondocca_admin" />
+            </div>
+            <div style="margin-bottom:12px;">
+              <label>Telefone para código de 8 dígitos (opcional)</label>
+              <input id="newInstPhone" placeholder="ex: 5591987642600 (deixe vazio para QR Code)" />
+            </div>
+            <button class="btn btn-primary" onclick="connectInstance()">Gerar QR / Código</button>
+            <div id="qrArea" class="qr-box hidden"></div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0;">Instâncias Carregadas</h3>
+            <div id="instancesList"><p class="muted">Nenhuma instância conectada ainda.</p></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: ENVIAR -->
+      <div id="tab-send" class="tab-panel hidden">
+        <div class="grid grid-2">
+          <div class="card">
+            <h3 style="margin-top:0;">Enviar Mensagem de Texto</h3>
+            <form onsubmit="sendTestText(event)">
+              <div style="margin-bottom:10px;">
+                <label>Instância</label>
+                <select id="sendTextInst"></select>
+              </div>
+              <div style="margin-bottom:10px;">
+                <label>WhatsApp destino (com DDD)</label>
+                <input id="sendTextNum" required placeholder="5591987642600" />
+              </div>
+              <div style="margin-bottom:10px;">
+                <label>Mensagem</label>
+                <textarea id="sendTextMsg" rows="3" required placeholder="Olá! Teste enviado pelo Whatzapp-gateway."></textarea>
+              </div>
+              <div style="margin-bottom:12px;">
+                <label>Simular "digitando..." (ms, opcional)</label>
+                <input id="sendTextTyping" type="number" min="0" max="8000" value="1200" />
+              </div>
+              <button type="submit" class="btn btn-primary">Enviar Texto</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0;">Enviar Mídia (Imagem / PDF)</h3>
+            <form onsubmit="sendTestMedia(event)">
+              <div style="margin-bottom:10px;">
+                <label>Instância</label>
+                <select id="sendMediaInst"></select>
+              </div>
+              <div style="margin-bottom:10px;">
+                <label>Tipo</label>
+                <select id="sendMediaType">
+                  <option value="image">Imagem</option>
+                  <option value="document">Documento (PDF)</option>
+                </select>
+              </div>
+              <div style="margin-bottom:10px;">
+                <label>WhatsApp destino</label>
+                <input id="sendMediaNum" required placeholder="5591987642600" />
+              </div>
+              <div style="margin-bottom:10px;">
+                <label>URL da mídia (https://...)</label>
+                <input id="sendMediaUrl" required placeholder="https://..." />
+              </div>
+              <div style="margin-bottom:12px;">
+                <label>Legenda (opcional)</label>
+                <input id="sendMediaCaption" placeholder="Segue o arquivo!" />
+              </div>
+              <button type="submit" class="btn btn-dark">Enviar Mídia</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: WEBHOOKS & VERIFICADOR -->
+      <div id="tab-tools" class="tab-panel hidden">
+        <div class="grid grid-2">
+          <div class="card">
+            <h3 style="margin-top:0;">Webhook por Instância (Multi-Projeto)</h3>
+            <p class="muted">Configure uma URL própria para cada instância receber <span class="mono">message.received</span> e status.</p>
+            <div style="margin-bottom:10px;">
+              <label>Instância</label>
+              <select id="whInst" onchange="loadInstanceWebhook()"></select>
+            </div>
+            <div style="margin-bottom:10px;">
+              <label>Webhook URL (vazio usa o global do .env)</label>
+              <input id="whUrl" placeholder="https://meu-projeto.com/api/webhook/whatsapp" />
+            </div>
+            <div style="margin-bottom:10px;">
+              <label>Webhook Secret (HMAC-SHA256, opcional)</label>
+              <input id="whSecret" placeholder="segredo-hmac" />
+            </div>
+            <div style="margin-bottom:12px;">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input id="whIgnoreGroups" type="checkbox" checked style="width:auto;" />
+                Ignorar mensagens de grupos (@g.us)
+              </label>
+            </div>
+            <div class="row">
+              <button class="btn btn-primary" onclick="saveInstanceWebhook()">Salvar Webhook</button>
+              <button class="btn btn-outline" onclick="testWebhook()">Testar Webhook (Ping)</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0;">Verificador de Números no WhatsApp</h3>
+            <p class="muted">Cole até 50 números (um por linha) para checar quais possuem WhatsApp ativo.</p>
+            <div style="margin-bottom:10px;">
+              <label>Instância</label>
+              <select id="chkInst"></select>
+            </div>
+            <div style="margin-bottom:10px;">
+              <label>Números (1 por linha)</label>
+              <textarea id="chkNumbers" rows="4" placeholder="91987642600&#10;11999999999"></textarea>
+            </div>
+            <button class="btn btn-dark" onclick="checkNumbers()">Verificar Números</button>
+            <div id="chkResult" style="margin-top:12px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: AUDITORIA -->
+      <div id="tab-audit" class="tab-panel hidden">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0;">Auditoria de Envios & Eventos</h3>
+              <p class="muted" style="margin:2px 0 0;">Persistido em <span class="mono">logs/audit.jsonl</span> com reenvio em 1 clique.</p>
+            </div>
+            <div class="row">
+              <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+                <input id="auditOnlyFail" type="checkbox" style="width:auto;" onchange="loadAudit()" />
+                Só falhas
+              </label>
+              <button class="btn btn-outline btn-sm" onclick="downloadAuditCsv()">Exportar CSV</button>
+            </div>
+          </div>
+          <div id="auditList"><p class="muted">Carregando...</p></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const KEY_STORAGE = 'wg_dashboard_api_key';
+    let qrPollTimer = null;
+    let cachedInstances = [];
+
+    function getKey() { return sessionStorage.getItem(KEY_STORAGE) || ''; }
+
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'toast ' + (isErr ? 'toast-err' : 'toast-ok');
+      setTimeout(() => { el.classList.add('hidden'); }, 5000);
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        ...opts,
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: getKey(),
+          ...(opts.headers || {})
+        }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || `Erro HTTP ${res.status}`);
+      return data;
+    }
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      const key = document.getElementById('apiKeyInput').value.trim();
+      if (!key) return;
+      sessionStorage.setItem(KEY_STORAGE, key);
+      try {
+        await api('/api/v1/instances');
+        enterApp();
+      } catch (err) {
+        sessionStorage.removeItem(KEY_STORAGE);
+        showToast(err.message || 'API Key inválida', true);
+      }
+    }
+
+    function logout() {
+      sessionStorage.removeItem(KEY_STORAGE);
+      if (qrPollTimer) clearInterval(qrPollTimer);
+      document.getElementById('appView').classList.add('hidden');
+      document.getElementById('loginView').classList.remove('hidden');
+      document.getElementById('btnRefresh').classList.add('hidden');
+      document.getElementById('btnLogout').classList.add('hidden');
+    }
+
+    function enterApp() {
+      document.getElementById('loginView').classList.add('hidden');
+      document.getElementById('appView').classList.remove('hidden');
+      document.getElementById('btnRefresh').classList.remove('hidden');
+      document.getElementById('btnLogout').classList.remove('hidden');
+      refreshAll();
+    }
+
+    function switchTab(id) {
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
+      document.getElementById('tab-' + id).classList.remove('hidden');
+      document.querySelectorAll('nav.tabs button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === id);
+      });
+      if (id === 'audit') loadAudit();
+      if (id === 'tools') loadInstanceWebhook();
+    }
+
+    function fmtUptime(s) {
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      return h > 0 ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
+    }
+
+    async function refreshAll() {
+      try {
+        const [health, audit] = await Promise.all([
+          fetch('/api/v1/health').then((r) => r.json()),
+          api('/api/v1/audit?limit=50')
+        ]);
+        cachedInstances = health.instances || [];
+        document.getElementById('hdrVersion').textContent = 'v' + (health.version || '1.1');
+        document.getElementById('kpiConn').textContent = `${health.connectedCount ?? 0} / ${health.instancesCount ?? 0}`;
+        document.getElementById('kpiUptime').textContent = fmtUptime(health.uptimeSeconds || 0);
+        document.getElementById('kpiSent').textContent = audit.kpis?.sent24h ?? 0;
+        document.getElementById('kpiFail').textContent = audit.kpis?.failed24h ?? 0;
+        renderInstances(cachedInstances);
+        populateSelects(cachedInstances);
+        renderAudit(audit.logs || []);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    function renderInstances(list) {
+      const el = document.getElementById('instancesList');
+      if (!list.length) {
+        el.innerHTML = '<p class="muted">Nenhuma instância carregada ainda.</p>';
+        return;
+      }
+      el.innerHTML = list.map((i) => `
+        <div class="list-item">
+          <div>
+            <strong>${i.instanceName}</strong>
+            <span class="badge b-${i.state}">${i.state}</span>
+            <div class="muted">${i.owner ? 'Número: ' + i.owner : 'Aguardando pareamento'} ${i.hasCustomWebhook ? '• Webhook próprio' : ''}</div>
+          </div>
+          <div class="row">
+            <button class="btn btn-danger btn-sm" onclick="disconnectInstance('${i.instanceName}')">Desconectar</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function populateSelects(list) {
+      const ids = ['sendTextInst', 'sendMediaInst', 'whInst', 'chkInst'];
+      const options = list.length
+        ? list.map((i) => `<option value="${i.instanceName}">${i.instanceName} (${i.state})</option>`).join('')
+        : '<option value="">Nenhuma instância</option>';
+      ids.forEach((id) => {
+        const sel = document.getElementById(id);
+        const prev = sel.value;
+        sel.innerHTML = options;
+        if (prev && list.some((i) => i.instanceName === prev)) sel.value = prev;
+      });
+    }
+
+    async function connectInstance() {
+      const name = document.getElementById('newInstName').value.trim();
+      const phone = document.getElementById('newInstPhone').value.trim();
+      if (!name) return showToast('Informe o nome da instância.', true);
+      try {
+        const res = await api('/api/v1/instances', {
+          method: 'POST',
+          body: JSON.stringify({ instanceName: name, ...(phone ? { pairingPhone: phone } : {}) })
+        });
+        const qrArea = document.getElementById('qrArea');
+        if (res.instance?.state === 'open') {
+          qrArea.classList.add('hidden');
+          showToast(`Instância "${name}" já está conectada!`);
+        } else if (res.pairingCode) {
+          qrArea.innerHTML = `<div class="muted">Código de 8 dígitos para <strong>${name}</strong>:</div><div class="code-big">${res.pairingCode}</div>`;
+          qrArea.classList.remove('hidden');
+          startQrPolling(name);
+        } else if (res.base64) {
+          const src = res.base64.startsWith('data:') ? res.base64 : 'data:image/png;base64,' + res.base64;
+          qrArea.innerHTML = `<img src="${src}" alt="QR Code" /><div class="muted" style="margin-top:8px;">Escaneie com o WhatsApp em Aparelhos conectados.</div>`;
+          qrArea.classList.remove('hidden');
+          startQrPolling(name);
+        } else {
+          showToast('Aguardando QR Code... clique novamente em alguns segundos.');
+        }
+        refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    function startQrPolling(name) {
+      if (qrPollTimer) clearInterval(qrPollTimer);
+      qrPollTimer = setInterval(async () => {
+        try {
+          const st = await api(`/api/v1/instances/${encodeURIComponent(name)}/status`);
+          if (st.instance?.state === 'open') {
+            clearInterval(qrPollTimer);
+            document.getElementById('qrArea').classList.add('hidden');
+            showToast(`Instância "${name}" conectada com sucesso!`);
+            refreshAll();
+          }
+        } catch {}
+      }, 4000);
+    }
+
+    async function disconnectInstance(name) {
+      if (!confirm(`Desconectar e remover sessão de "${name}"?`)) return;
+      try {
+        await api(`/api/v1/instances/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        showToast(`Instância "${name}" desconectada.`);
+        refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function sendTestText(e) {
+      e.preventDefault();
+      const inst = document.getElementById('sendTextInst').value;
+      const number = document.getElementById('sendTextNum').value.trim();
+      const text = document.getElementById('sendTextMsg').value.trim();
+      const typingMs = Number(document.getElementById('sendTextTyping').value || 0);
+      try {
+        const res = await api(`/api/v1/messages/${encodeURIComponent(inst)}/text`, {
+          method: 'POST',
+          body: JSON.stringify({ number, text, typingMs })
+        });
+        showToast(`Texto enviado! ID: ${res.id}`);
+        refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function sendTestMedia(e) {
+      e.preventDefault();
+      const inst = document.getElementById('sendMediaInst').value;
+      const mediaType = document.getElementById('sendMediaType').value;
+      const number = document.getElementById('sendMediaNum').value.trim();
+      const media = document.getElementById('sendMediaUrl').value.trim();
+      const caption = document.getElementById('sendMediaCaption').value.trim();
+      try {
+        const res = await api(`/api/v1/messages/${encodeURIComponent(inst)}/media`, {
+          method: 'POST',
+          body: JSON.stringify({ number, mediaType, media, caption })
+        });
+        showToast(`Mídia enviada! ID: ${res.id}`);
+        refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function loadInstanceWebhook() {
+      const inst = document.getElementById('whInst').value;
+      if (!inst) return;
+      try {
+        const wh = await api(`/api/v1/instances/${encodeURIComponent(inst)}/webhook`);
+        document.getElementById('whUrl').value = wh.webhookUrl || '';
+        document.getElementById('whIgnoreGroups').checked = wh.ignoreGroups !== false;
+      } catch {}
+    }
+
+    async function saveInstanceWebhook() {
+      const inst = document.getElementById('whInst').value;
+      if (!inst) return showToast('Selecione uma instância.', true);
+      try {
+        await api(`/api/v1/instances/${encodeURIComponent(inst)}/webhook`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            webhookUrl: document.getElementById('whUrl').value.trim(),
+            webhookSecret: document.getElementById('whSecret').value.trim(),
+            ignoreGroups: document.getElementById('whIgnoreGroups').checked
+          })
+        });
+        showToast(`Webhook salvo para "${inst}"!`);
+        refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function testWebhook() {
+      const inst = document.getElementById('whInst').value;
+      const url = document.getElementById('whUrl').value.trim();
+      const secret = document.getElementById('whSecret').value.trim();
+      try {
+        const res = await api('/api/v1/webhooks/test', {
+          method: 'POST',
+          body: JSON.stringify({ instanceName: inst, ...(url ? { url } : {}), ...(secret ? { secret } : {}) })
+        });
+        if (res.ok) showToast(`Webhook OK! HTTP ${res.status} (${res.latencyMs}ms)`);
+        else showToast(`Webhook falhou: ${res.error || 'HTTP ' + res.status}`, true);
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function checkNumbers() {
+      const inst = document.getElementById('chkInst').value;
+      const lines = document.getElementById('chkNumbers').value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (!inst || !lines.length) return showToast('Selecione a instância e informe ao menos 1 número.', true);
+      try {
+        const res = await api(`/api/v1/contacts/${encodeURIComponent(inst)}/check`, {
+          method: 'POST',
+          body: JSON.stringify({ numbers: lines })
+        });
+        document.getElementById('chkResult').innerHTML = res.results.map((r) => `
+          <div class="list-item">
+            <span class="mono">${r.input}</span>
+            <span class="badge ${r.exists ? 'b-open' : 'b-close'}">${r.exists ? 'NO WHATSAPP (' + r.jid + ')' : 'NÃO ENCONTRADO'}</span>
+          </div>
+        `).join('');
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function loadAudit() {
+      const onlyFail = document.getElementById('auditOnlyFail').checked;
+      try {
+        const res = await api(`/api/v1/audit?limit=50${onlyFail ? '&status=failed' : ''}`);
+        renderAudit(res.logs || []);
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    function renderAudit(logs) {
+      const el = document.getElementById('auditList');
+      if (!logs.length) {
+        el.innerHTML = '<p class="muted">Nenhum registro encontrado.</p>';
+        return;
+      }
+      el.innerHTML = logs.map((l) => `
+        <div class="list-item">
+          <div style="flex:1;min-width:220px;">
+            <div class="row" style="gap:6px;">
+              <span class="badge b-${l.status}">${l.status}</span>
+              <span class="mono"><strong>${l.instanceName}</strong></span>
+              <span class="muted">${l.type} → ${l.to || '—'}</span>
+              <span class="muted">${new Date(l.timestamp).toLocaleString('pt-BR')}</span>
+            </div>
+            <div class="muted" style="margin-top:4px;">${l.preview || ''}</div>
+            ${l.error ? `<div style="color:var(--danger);font-size:12px;margin-top:2px;">Erro: ${l.error}</div>` : ''}
+          </div>
+          ${l.status === 'failed' && l.retryPayload ? `<button class="btn btn-dark btn-sm" onclick="retryLog('${l.id}')">Reenviar</button>` : ''}
+        </div>
+      `).join('');
+    }
+
+    async function retryLog(id) {
+      try {
+        await api(`/api/v1/audit/${encodeURIComponent(id)}/retry`, { method: 'POST' });
+        showToast('Mensagem reenviada com sucesso!');
+        refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function downloadAuditCsv() {
+      try {
+        const res = await fetch('/api/v1/audit/export.csv', { headers: { apikey: getKey() } });
+        if (!res.ok) throw new Error('Falha ao exportar CSV');
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'whatzapp-gateway-audit.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    if (getKey()) enterApp();
+  </script>
+</body>
+</html>

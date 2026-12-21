@@ -12,7 +12,13 @@ import pino from 'pino';
 import QRCode from 'qrcode';
 import { config } from '../config/env.js';
 import { dispatchWebhook } from '../webhooks/webhookDispatcher.js';
-import { normalizeDigits, resolveWhatsAppJid, sanitizeInstanceName } from './phoneUtils.js';
+import { AuditStore } from './auditStore.js';
+import {
+  buildPhoneCandidates,
+  normalizeDigits,
+  resolveWhatsAppJid,
+  sanitizeInstanceName
+} from './phoneUtils.js';
 
 const logger = pino({ level: 'silent' });
 
@@ -32,9 +38,68 @@ function parseMediaBuffer(media) {
   return Buffer.from(base64Clean, 'base64');
 }
 
+function extractIncomingMessage(msg) {
+  const m = msg?.message;
+  if (!m) return null;
+
+  const unwrapped =
+    m.ephemeralMessage?.message ||
+    m.viewOnceMessage?.message ||
+    m.viewOnceMessageV2?.message ||
+    m;
+
+  let type = 'other';
+  let text = '';
+
+  if (typeof unwrapped.conversation === 'string') {
+    type = 'text';
+    text = unwrapped.conversation;
+  } else if (unwrapped.extendedTextMessage?.text) {
+    type = 'text';
+    text = unwrapped.extendedTextMessage.text;
+  } else if (unwrapped.imageMessage) {
+    type = 'image';
+    text = unwrapped.imageMessage.caption || '';
+  } else if (unwrapped.documentMessage) {
+    type = 'document';
+    text = unwrapped.documentMessage.caption || unwrapped.documentMessage.fileName || '';
+  } else if (unwrapped.audioMessage) {
+    type = 'audio';
+  } else if (unwrapped.videoMessage) {
+    type = 'video';
+    text = unwrapped.videoMessage.caption || '';
+  } else if (unwrapped.buttonsResponseMessage?.selectedDisplayText) {
+    type = 'text';
+    text = unwrapped.buttonsResponseMessage.selectedDisplayText;
+  } else if (unwrapped.listResponseMessage?.title) {
+    type = 'text';
+    text = unwrapped.listResponseMessage.title;
+  } else {
+    return null;
+  }
+
+  const remoteJid = String(msg.key?.remoteJid || '');
+  const isGroup = remoteJid.endsWith('@g.us');
+  const fromDigits = remoteJid.split('@')[0].split(':')[0];
+
+  return {
+    messageId: msg.key?.id || '',
+    from: fromDigits,
+    remoteJid,
+    isGroup,
+    pushName: msg.pushName || '',
+    type,
+    text: text.trim(),
+    timestamp: msg.messageTimestamp
+      ? new Date(Number(msg.messageTimestamp) * 1000).toISOString()
+      : new Date().toISOString()
+  };
+}
+
 export class InstanceManager {
-  constructor() {
+  constructor({ auditStore } = {}) {
     this.instances = new Map();
+    this.auditStore = auditStore || new AuditStore();
     fs.mkdirSync(config.sessionsDir, { recursive: true });
   }
 
@@ -42,31 +107,102 @@ export class InstanceManager {
     return path.join(config.sessionsDir, sanitizeInstanceName(instanceName));
   }
 
+  getInstanceConfigPath(instanceName) {
+    return path.join(this.getSessionDir(instanceName), 'instance-config.json');
+  }
+
+  getInstanceWebhook(rawName) {
+    const instanceName = sanitizeInstanceName(rawName);
+    const cfgPath = this.getInstanceConfigPath(instanceName);
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+        return {
+          webhookUrl: String(parsed.webhookUrl || '').trim(),
+          webhookSecret: String(parsed.webhookSecret || '').trim(),
+          ignoreGroups:
+            typeof parsed.ignoreGroups === 'boolean'
+              ? parsed.ignoreGroups
+              : config.webhookIgnoreGroups
+        };
+      }
+    } catch {
+      // fallback para config global
+    }
+    return {
+      webhookUrl: '',
+      webhookSecret: '',
+      ignoreGroups: config.webhookIgnoreGroups
+    };
+  }
+
+  setInstanceWebhook(rawName, { webhookUrl = '', webhookSecret = '', ignoreGroups } = {}) {
+    const instanceName = sanitizeInstanceName(rawName);
+    if (!instanceName) {
+      const err = new Error('instanceName inválido.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const sessionDir = this.getSessionDir(instanceName);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    const nextCfg = {
+      webhookUrl: String(webhookUrl || '').trim(),
+      webhookSecret: String(webhookSecret || '').trim(),
+      ignoreGroups:
+        typeof ignoreGroups === 'boolean' ? ignoreGroups : config.webhookIgnoreGroups
+    };
+    fs.writeFileSync(this.getInstanceConfigPath(instanceName), JSON.stringify(nextCfg, null, 2), 'utf8');
+    return nextCfg;
+  }
+
+  emitInstanceWebhook(instanceName, event, payload) {
+    const wh = this.getInstanceWebhook(instanceName);
+    return dispatchWebhook(event, { instanceName, ...payload }, {
+      urlOverride: wh.webhookUrl || undefined,
+      secretOverride: wh.webhookUrl ? wh.webhookSecret : undefined,
+      auditStore: this.auditStore
+    });
+  }
+
   listInstances() {
-    return Array.from(this.instances.values()).map((i) => ({
-      instanceName: i.instanceName,
-      state: i.state,
-      owner: i.owner
-    }));
+    return Array.from(this.instances.values()).map((i) => {
+      const wh = this.getInstanceWebhook(i.instanceName);
+      return {
+        instanceName: i.instanceName,
+        state: i.state,
+        owner: i.owner,
+        hasCustomWebhook: Boolean(wh.webhookUrl)
+      };
+    });
   }
 
   getInstanceState(rawName) {
     const instanceName = sanitizeInstanceName(rawName);
     const entry = this.instances.get(instanceName);
+    const wh = this.getInstanceWebhook(instanceName);
     if (!entry) {
-      return { instanceName, state: 'close', owner: undefined };
+      return {
+        instanceName,
+        state: 'close',
+        owner: undefined,
+        hasCustomWebhook: Boolean(wh.webhookUrl)
+      };
     }
     return {
       instanceName: entry.instanceName,
       state: entry.state,
-      owner: entry.owner
+      owner: entry.owner,
+      hasCustomWebhook: Boolean(wh.webhookUrl)
     };
   }
 
   async startInstance(rawName, options = {}) {
     const instanceName = sanitizeInstanceName(rawName);
     if (!instanceName) {
-      throw new Error('instanceName inválido.');
+      const err = new Error('instanceName inválido.');
+      err.statusCode = 400;
+      throw err;
     }
 
     const existing = this.instances.get(instanceName);
@@ -106,6 +242,7 @@ export class InstanceManager {
     });
     entry.startingPromise = readyPromise;
 
+    const whConfig = this.getInstanceWebhook(instanceName);
     const sock = makeWASocket({
       ...(version ? { version } : {}),
       auth: {
@@ -119,13 +256,37 @@ export class InstanceManager {
       markOnlineOnConnect: false,
       shouldIgnoreJid: (jid) =>
         !jid ||
-        jid.endsWith('@g.us') ||
         jid === 'status@broadcast' ||
-        jid.endsWith('@newsletter')
+        jid.endsWith('@newsletter') ||
+        (whConfig.ignoreGroups && jid.endsWith('@g.us'))
     });
 
     entry.sock = sock;
     sock.ev.on('creds.update', saveCreds);
+
+    // Recebimento de mensagens (base para chatbots e automações via webhook)
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (type !== 'notify' || !Array.isArray(messages)) return;
+      const currentWh = this.getInstanceWebhook(instanceName);
+      const targetUrl = currentWh.webhookUrl || config.webhookUrl;
+      if (!targetUrl) return;
+
+      for (const msg of messages) {
+        if (!msg || msg.key?.fromMe) continue;
+        const remoteJid = String(msg.key?.remoteJid || '');
+        if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) {
+          continue;
+        }
+        if (currentWh.ignoreGroups && remoteJid.endsWith('@g.us')) {
+          continue;
+        }
+
+        const parsed = extractIncomingMessage(msg);
+        if (!parsed) continue;
+
+        void this.emitInstanceWebhook(instanceName, 'message.received', parsed);
+      }
+    });
 
     sock.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;
@@ -137,7 +298,7 @@ export class InstanceManager {
         } catch {
           entry.qrBase64 = undefined;
         }
-        void dispatchWebhook('instance.qr', { instanceName });
+        void this.emitInstanceWebhook(instanceName, 'instance.qr', {});
         resolveReady();
       }
 
@@ -148,7 +309,14 @@ export class InstanceManager {
         const rawId = sock.user?.id || '';
         entry.owner = rawId.split(':')[0].split('@')[0] || undefined;
         console.log(`[Gateway] Instância conectada: ${instanceName} (${entry.owner || 'ok'})`);
-        void dispatchWebhook('instance.connected', { instanceName, owner: entry.owner });
+        this.auditStore.record({
+          instanceName,
+          type: 'connection',
+          to: entry.owner || '',
+          status: 'sent',
+          preview: `Instância conectada (${entry.owner || 'ok'})`
+        });
+        void this.emitInstanceWebhook(instanceName, 'instance.connected', { owner: entry.owner });
         resolveReady();
       }
 
@@ -163,8 +331,7 @@ export class InstanceManager {
         console.log(
           `[Gateway] Instância fechada: ${instanceName} (code=${statusCode ?? 'unknown'} reconnect=${shouldReconnect})`
         );
-        void dispatchWebhook('instance.disconnected', {
-          instanceName,
+        void this.emitInstanceWebhook(instanceName, 'instance.disconnected', {
           statusCode: statusCode ?? null,
           willReconnect: shouldReconnect
         });
@@ -180,6 +347,13 @@ export class InstanceManager {
             }
           }, 4000);
         } else {
+          this.auditStore.record({
+            instanceName,
+            type: 'connection',
+            status: 'failed',
+            preview: 'Sessão desconectada (loggedOut)',
+            error: `DisconnectReason.loggedOut (${statusCode ?? 'n/a'})`
+          });
           fs.rmSync(sessionDir, { recursive: true, force: true });
           this.instances.delete(instanceName);
         }
@@ -217,7 +391,7 @@ export class InstanceManager {
     return run;
   }
 
-  async sendText(rawName, rawNumber, text) {
+  async sendText(rawName, rawNumber, text, { typingMs = 0, auditType = 'text' } = {}) {
     const instanceName = sanitizeInstanceName(rawName);
     const numberDigits = normalizeDigits(rawNumber);
     const cleanText = String(text || '').trim();
@@ -232,6 +406,15 @@ export class InstanceManager {
     if (!entry || entry.state !== 'open' || !entry.sock) {
       const err = new Error(`Instância "${instanceName}" não está conectada.`);
       err.statusCode = 409;
+      this.auditStore.record({
+        instanceName,
+        type: auditType,
+        to: numberDigits,
+        status: 'failed',
+        preview: cleanText,
+        error: err.message,
+        retryPayload: { kind: 'text', number: numberDigits, text: cleanText }
+      });
       throw err;
     }
 
@@ -239,18 +422,58 @@ export class InstanceManager {
     if (!resolvedJid) {
       const err = new Error(`O número ${numberDigits} não foi encontrado no WhatsApp.`);
       err.statusCode = 404;
+      this.auditStore.record({
+        instanceName,
+        type: auditType,
+        to: numberDigits,
+        status: 'failed',
+        preview: cleanText,
+        error: err.message,
+        retryPayload: { kind: 'text', number: numberDigits, text: cleanText }
+      });
       throw err;
     }
 
-    const sent = await this.enqueueSend(entry, () =>
-      entry.sock.sendMessage(resolvedJid, { text: cleanText })
-    );
+    try {
+      const safeTypingMs = Math.min(8000, Math.max(0, Number(typingMs) || 0));
+      const sent = await this.enqueueSend(entry, async () => {
+        if (safeTypingMs > 0) {
+          await entry.sock.sendPresenceUpdate('composing', resolvedJid).catch(() => undefined);
+          await sleep(safeTypingMs);
+          await entry.sock.sendPresenceUpdate('paused', resolvedJid).catch(() => undefined);
+        }
+        return entry.sock.sendMessage(resolvedJid, { text: cleanText });
+      });
 
-    const msgId = sent?.key?.id || `baileys_${Date.now()}`;
-    return { id: msgId, resolvedJid };
+      const msgId = sent?.key?.id || `baileys_${Date.now()}`;
+      this.auditStore.record({
+        instanceName,
+        type: auditType,
+        to: numberDigits,
+        status: 'sent',
+        preview: cleanText,
+        messageId: msgId
+      });
+      return { id: msgId, resolvedJid };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao enviar texto.';
+      this.auditStore.record({
+        instanceName,
+        type: auditType,
+        to: numberDigits,
+        status: 'failed',
+        preview: cleanText,
+        error: msg,
+        retryPayload: { kind: 'text', number: numberDigits, text: cleanText }
+      });
+      throw err;
+    }
   }
 
-  async sendMedia(rawName, { number, mediaType = 'image', media, caption = '', fileName, mimetype }) {
+  async sendMedia(
+    rawName,
+    { number, mediaType = 'image', media, caption = '', fileName, mimetype }
+  ) {
     const instanceName = sanitizeInstanceName(rawName);
     const numberDigits = normalizeDigits(number);
 
@@ -264,6 +487,14 @@ export class InstanceManager {
     if (!entry || entry.state !== 'open' || !entry.sock) {
       const err = new Error(`Instância "${instanceName}" não está conectada.`);
       err.statusCode = 409;
+      this.auditStore.record({
+        instanceName,
+        type: `media:${mediaType}`,
+        to: numberDigits,
+        status: 'failed',
+        preview: caption || fileName || `[${mediaType}]`,
+        error: err.message
+      });
       throw err;
     }
 
@@ -297,9 +528,70 @@ export class InstanceManager {
       };
     }
 
-    const sent = await this.enqueueSend(entry, () => entry.sock.sendMessage(resolvedJid, content));
-    const msgId = sent?.key?.id || `baileys_${Date.now()}`;
-    return { id: msgId, resolvedJid };
+    try {
+      const sent = await this.enqueueSend(entry, () => entry.sock.sendMessage(resolvedJid, content));
+      const msgId = sent?.key?.id || `baileys_${Date.now()}`;
+      this.auditStore.record({
+        instanceName,
+        type: `media:${mediaType}`,
+        to: numberDigits,
+        status: 'sent',
+        preview: caption || fileName || `[${mediaType}]`,
+        messageId: msgId
+      });
+      return { id: msgId, resolvedJid };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao enviar mídia.';
+      this.auditStore.record({
+        instanceName,
+        type: `media:${mediaType}`,
+        to: numberDigits,
+        status: 'failed',
+        preview: caption || fileName || `[${mediaType}]`,
+        error: msg
+      });
+      throw err;
+    }
+  }
+
+  async checkNumbers(rawName, numbers) {
+    const instanceName = sanitizeInstanceName(rawName);
+    const entry = this.instances.get(instanceName);
+    if (!entry || entry.state !== 'open' || !entry.sock) {
+      const err = new Error(`Instância "${instanceName}" não está conectada.`);
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const list = Array.isArray(numbers) ? numbers.slice(0, 50) : [numbers];
+    const results = [];
+
+    for (const raw of list) {
+      const candidates = buildPhoneCandidates(raw);
+      if (!candidates.length) {
+        results.push({ input: String(raw || ''), exists: false, jid: null });
+        continue;
+      }
+      try {
+        const res = await entry.sock.onWhatsApp(...candidates);
+        const match = Array.isArray(res) ? res.find((r) => r?.exists && r?.jid) : null;
+        results.push({
+          input: String(raw),
+          normalized: candidates[0],
+          exists: Boolean(match?.exists),
+          jid: match?.jid || null
+        });
+      } catch {
+        results.push({
+          input: String(raw),
+          normalized: candidates[0],
+          exists: false,
+          jid: null
+        });
+      }
+    }
+
+    return results;
   }
 
   async logoutInstance(rawName) {
@@ -317,8 +609,7 @@ export class InstanceManager {
       fs.rmSync(this.getSessionDir(instanceName), { recursive: true, force: true });
     }
 
-    void dispatchWebhook('instance.disconnected', {
-      instanceName,
+    void this.emitInstanceWebhook(instanceName, 'instance.disconnected', {
       statusCode: DisconnectReason.loggedOut,
       willReconnect: false
     });

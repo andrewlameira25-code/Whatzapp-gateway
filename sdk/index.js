@@ -1,6 +1,22 @@
+import crypto from 'node:crypto';
+
+/**
+ * Valida a assinatura HMAC-SHA256 (`X-Webhook-Signature`) enviada pelo Whatzapp-gateway.
+ * Use no seu endpoint de webhook para garantir que o evento veio do seu gateway.
+ */
+export function verifyWebhookSignature(rawBody, signatureHeader, secret) {
+  if (!rawBody || !signatureHeader || !secret) return false;
+  const bodyStr = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody);
+  const expected = `sha256=${crypto.createHmac('sha256', String(secret)).update(bodyStr).digest('hex')}`;
+  const bufA = Buffer.from(String(signatureHeader).trim());
+  const bufB = Buffer.from(expected);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 /**
  * SDK oficial plug-and-play do Whatzapp-gateway.
- * Funciona em Node.js 18+ (ESM/CJS) e navegadores modernos sem dependências externas.
+ * Instalável via: npm i github:andrewlameira25-code/Whatzapp-gateway
  */
 export class WhatsAppGatewayClient {
   constructor({ baseUrl, apiKey, timeoutMs = 15000 }) {
@@ -69,10 +85,37 @@ export class WhatsAppGatewayClient {
     });
   }
 
-  sendText(instanceName, number, text) {
+  getInstanceWebhook(instanceName) {
+    return this.request(`/api/v1/instances/${encodeURIComponent(instanceName)}/webhook`, {
+      method: 'GET'
+    });
+  }
+
+  setInstanceWebhook(instanceName, { webhookUrl = '', webhookSecret = '', ignoreGroups = true }) {
+    return this.request(`/api/v1/instances/${encodeURIComponent(instanceName)}/webhook`, {
+      method: 'PUT',
+      body: JSON.stringify({ webhookUrl, webhookSecret, ignoreGroups })
+    });
+  }
+
+  testWebhook({ instanceName, url, secret } = {}) {
+    return this.request('/api/v1/webhooks/test', {
+      method: 'POST',
+      body: JSON.stringify({ instanceName, url, secret })
+    });
+  }
+
+  checkNumbers(instanceName, numbers) {
+    return this.request(`/api/v1/contacts/${encodeURIComponent(instanceName)}/check`, {
+      method: 'POST',
+      body: JSON.stringify({ numbers: Array.isArray(numbers) ? numbers : [numbers] })
+    });
+  }
+
+  sendText(instanceName, number, text, { typingMs = 0 } = {}) {
     return this.request(`/api/v1/messages/${encodeURIComponent(instanceName)}/text`, {
       method: 'POST',
-      body: JSON.stringify({ number, text })
+      body: JSON.stringify({ number, text, ...(typingMs ? { typingMs } : {}) })
     });
   }
 
@@ -87,7 +130,7 @@ export class WhatsAppGatewayClient {
     instanceName,
     recipients,
     template,
-    { minDelayMs = 4000, maxDelayMs = 7000, maxConsecutiveFailures = 5 } = {}
+    { minDelayMs = 4000, maxDelayMs = 7000, maxConsecutiveFailures = 5, typingMs = 0 } = {}
   ) {
     return this.request(`/api/v1/messages/${encodeURIComponent(instanceName)}/broadcast`, {
       method: 'POST',
@@ -96,8 +139,25 @@ export class WhatsAppGatewayClient {
         template,
         minDelayMs,
         maxDelayMs,
-        maxConsecutiveFailures
+        maxConsecutiveFailures,
+        typingMs
       })
+    });
+  }
+
+  getAuditLogs({ instanceName, status, type, limit = 50 } = {}) {
+    const qs = new URLSearchParams();
+    if (instanceName) qs.set('instanceName', instanceName);
+    if (status) qs.set('status', status);
+    if (type) qs.set('type', type);
+    if (limit) qs.set('limit', String(limit));
+    const query = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request(`/api/v1/audit${query}`, { method: 'GET' });
+  }
+
+  retryAuditLog(auditId) {
+    return this.request(`/api/v1/audit/${encodeURIComponent(auditId)}/retry`, {
+      method: 'POST'
     });
   }
 }

@@ -8,13 +8,13 @@ function sleep(ms) {
 export function createMessageRouter(manager) {
   const router = Router();
 
-  // Enviar mensagem de texto simples
+  // Enviar mensagem de texto simples (suporta typingMs opcional para simular "digitando...")
   router.post(
     ['/api/v1/messages/:instanceName/text', '/message/sendText/:instanceName'],
     async (req, res, next) => {
       try {
-        const { number, text } = req.body || {};
-        const sent = await manager.sendText(req.params.instanceName, number, text);
+        const { number, text, typingMs } = req.body || {};
+        const sent = await manager.sendText(req.params.instanceName, number, text, { typingMs });
         res.json({
           ok: true,
           key: { id: sent.id },
@@ -61,7 +61,8 @@ export function createMessageRouter(manager) {
         template,
         minDelayMs = 4000,
         maxDelayMs = 7000,
-        maxConsecutiveFailures = 5
+        maxConsecutiveFailures = 5,
+        typingMs = 0
       } = req.body || {};
 
       if (!Array.isArray(recipients) || recipients.length === 0 || !String(template || '').trim()) {
@@ -85,7 +86,10 @@ export function createMessageRouter(manager) {
         const messageText = renderTemplate(template, vars);
 
         try {
-          const sentRes = await manager.sendText(req.params.instanceName, number, messageText);
+          const sentRes = await manager.sendText(req.params.instanceName, number, messageText, {
+            typingMs,
+            auditType: 'broadcast'
+          });
           sent += 1;
           consecutiveFailures = 0;
           results.push({ number, ok: true, id: sentRes.id });
